@@ -4,7 +4,7 @@ Roadmap items, mostly driven by r/HomeNetworking mod feedback.
 
 ## Edit handling (bad-actor bypass)
 
-Currently the app only reacts on creation (`PostCreate` / `CommentCreate`).
+Currently the app only scans for new links on creation (`PostCreate` / `CommentCreate`).
 A user can submit a clean post/comment, then **edit** it afterwards to add
 tracking links and bypass the bot.
 
@@ -14,11 +14,8 @@ tracking links and bypass the bot.
 
 ## Skip already-removed items (AutoModerator coexistence)
 
-When `ignoreAutoModerator = false`, AutoMod runs first. If it removes a
-post/comment for a rule violation, the app should **not** act on it.
-
-- [ ] Before acting, check if the post/comment is already removed/spammed
-      (by AutoMod or a mod) → if removed, do nothing.
+- [x] Skip public replies to hidden posts and comments and retract existing bot replies on removal.
+- [ ] Check for prior removal or spam before sending private notifications and reports.
 
 ## Per-domain cleaning strategy (configurable)
 

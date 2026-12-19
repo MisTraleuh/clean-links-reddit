@@ -10,6 +10,7 @@ Issues, ideas and pull requests are welcome.
 
 - Detects tracking parameters in URLs across posts and comments
 - Provides cleaned versions of dirty links
+- Withdraws its own reply when the original post or comment is deleted, removed or filtered
 - Supports 4 moderation modes from public reply to fully silent
 - Tracks processed items in Redis to never act twice on the same content
 
@@ -35,6 +36,33 @@ Cleaned link:
 https://example.com/article?id=123
 ```
 
+## When a post or comment disappears
+
+Before replying publicly, Clean Links checks the current post or comment on
+Reddit. It skips replies if the original is already removed, marked as spam or
+unavailable. If the author has edited the text, the bot uses the current links.
+
+If the author deletes the original, a moderator removes it or AutoModerator
+filters it, Clean Links edits its own direct reply in place. The notice replaces
+everything in that reply, including link labels, URLs and any custom footer.
+
+> [RETRACTED] The original post is gone, so I cleaned up my own reply.
+
+> [RETRACTED] The original comment is gone, so I cleaned up my own reply.
+
+If the bot cannot save or verify the reply's tracking information immediately
+after posting, it tries to replace the reply with a precautionary notice.
+
+> [RETRACTED] I couldn't check if the original post was still visible, so I took my reply back. Doing my best here, I'm just a broom 🧹
+
+> [RETRACTED] I couldn't check if the original comment was still visible, so I took my reply back. Doing my best here, I'm just a broom 🧹
+
+This applies to replies made after the update, even if moderators later change
+the app settings. Reddit delivers
+[these events asynchronously](https://developers.reddit.com/docs/capabilities/server/trigger-events),
+so a reply may remain visible briefly. Approving the original later does not restore
+the links.
+
 ## Moderation Modes
 
 ### 1. Comment with cleaned links (default)
@@ -52,6 +80,9 @@ The bot reports the post or comment to the mod queue with a configurable reason.
 ### 3. Remove posts and comment cleaned links
 
 The bot removes the post and replies with the cleaned link. Only applies to posts — comments are never removed.
+
+Clean Links ignores its own confirmed removal in this mode. If Reddit later
+reports that the author deleted the post, Clean Links withdraws its reply.
 
 **Best for:** Communities with strict link policies where tracked URLs should not stay visible.
 
@@ -179,7 +210,10 @@ custom message (or a default explanation when none is set).
 
 ## Anti-spam / Idempotency
 
-Every processed item is recorded in Redis (`processed:post:{id}`, `processed:comment:{id}`) with a 7-day TTL. The bot will never act on the same item twice, regardless of mode.
+Clean Links marks processed and hidden posts and comments in Redis for seven days
+to handle repeated or out-of-order events. For public replies it
+also stores the parent and reply IDs until retraction. This lets the bot find
+older replies without storing any comment text, links or moderation reasons in Redis.
 
 ## Migration from v2
 

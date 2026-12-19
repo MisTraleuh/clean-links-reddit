@@ -31,14 +31,11 @@ export function shouldIgnoreAuthor(
   return false;
 }
 
-/**
- * Returns true if the author is the app itself.
- * Prevents the bot from replying to its own comments in a loop.
- */
-export function isSelfComment(
-  authorName: string | undefined,
+/** Match the app account as a comment author or a moderator. */
+export function isAppAccount(
+  username: string | undefined,
   appName: string | undefined
 ): boolean {
-  if (!authorName || !appName) return false;
-  return authorName.toLowerCase() === appName.toLowerCase();
+  if (!username || !appName) return false;
+  return username.toLowerCase() === appName.toLowerCase();
 }

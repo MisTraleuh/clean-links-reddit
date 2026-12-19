@@ -1,9 +1,16 @@
-// Minimal stand-in for @devvit/public-api so the pure modules can be imported
-// in tests without the Devvit runtime. Only the symbols referenced at module
-// load time need to exist; nothing here is actually invoked by the tests.
+// Collect the handlers registered by main.ts without starting the Devvit runtime.
+import type { TriggerContext, TriggerEvent } from "@devvit/public-api";
+export { EventSource } from "@devvit/protos/types/devvit/events/v1alpha/events.js";
+
+type Handler = (event: object, context: TriggerContext) => void | Promise<void>;
+export const triggers = new Map<TriggerEvent, Handler>();
 
 export const Devvit = {
+  configure() {},
   addSettings() {},
+  addTrigger({ event, onEvent }: { event: TriggerEvent; onEvent: Handler }) {
+    triggers.set(event, onEvent);
+  },
 };
 
 export const SettingScope = {

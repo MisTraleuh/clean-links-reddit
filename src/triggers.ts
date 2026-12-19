@@ -10,8 +10,9 @@ import {
   type CleanedLink,
 } from "./url-cleaning.js";
 import { cleanTextLinks } from "./text-cleaning.js";
-import { shouldIgnoreAuthor, isSelfComment } from "./guards.js";
+import { shouldIgnoreAuthor, isAppAccount } from "./guards.js";
 import { submitModComment } from "./comments.js";
+import { canReply } from "./retractions.js";
 import { notifyAuthorByDm } from "./notify.js";
 import { reportPost, reportComment } from "./reporting.js";
 import { claimForProcessing } from "./storage.js";
@@ -83,13 +84,13 @@ export async function onPostCreate(
   context: TriggerContext
 ): Promise<void> {
   const post = event.post;
-  if (!post) return;
+  if (!post?.id || post.deleted || post.spam) return;
 
   try {
     const settings = await loadSettings(context);
 
     // Atomic idempotency: claim or bail
-    if (!(await claimForProcessing(context, "post", post.id))) return;
+    if (!(await claimForProcessing(context, post.id, settings.mode))) return;
 
     // Author guards
     if (shouldIgnoreAuthor({ name: event.author?.name }, settings)) {
@@ -145,11 +146,19 @@ export async function onPostCreate(
       return;
     }
 
-    // --- remove_posts ---
+    // The trigger calls the text field selftext, while the live model calls it
+    // body. A link post can have a URL and no body at all.
+    const currentPost = await context.reddit.getPostById(post.id);
+    if (!(await canReply(context, currentPost))) return;
+    const currentLinks = applyMaxLinks(
+      collectPostLinks({ selftext: currentPost.body, url: currentPost.url }, settings),
+      settings.maxLinksPerItem
+    );
+    if (currentLinks.length === 0) return;
+
     if (settings.mode === "remove_posts") {
       try {
-        const postModel = await context.reddit.getPostById(post.id);
-        await postModel.remove();
+        await currentPost.remove();
       } catch (err) {
         console.error("clean-links: failed to remove post", {
           postId: post.id,
@@ -157,27 +166,12 @@ export async function onPostCreate(
         });
         // Still try to comment even if removal failed
       }
-      await submitModComment(
-        context,
-        post.id,
-        links,
-        settings.includeFooter,
-        settings.compactAbove,
-        settings.customMessage,
-        { author: event.author?.name, subreddit: event.subreddit?.name }
-      );
-      console.log("clean-links: removed post and commented", {
-        postId: post.id,
-        count: links.length,
-      });
-      return;
     }
 
-    // --- comment (default) ---
     await submitModComment(
       context,
       post.id,
-      links,
+      currentLinks,
       settings.includeFooter,
       settings.compactAbove,
       settings.customMessage,
@@ -185,7 +179,7 @@ export async function onPostCreate(
     );
     console.log("clean-links: commented on post", {
       postId: post.id,
-      count: links.length,
+      count: currentLinks.length,
     });
   } catch (err) {
     console.error("clean-links: error processing post", {
@@ -202,7 +196,7 @@ export async function onCommentCreate(
   context: TriggerContext
 ): Promise<void> {
   const comment = event.comment;
-  if (!comment) return;
+  if (!comment?.id || comment.deleted || comment.spam) return;
 
   try {
     const settings = await loadSettings(context);
@@ -210,12 +204,12 @@ export async function onCommentCreate(
     if (!settings.scanComments) return;
 
     // Self-comment guard: don't process the bot's own comments
-    if (isSelfComment(event.author?.name, context.appName)) {
+    if (isAppAccount(event.author?.name, context.appSlug)) {
       return;
     }
 
     // Atomic idempotency
-    if (!(await claimForProcessing(context, "comment", comment.id))) return;
+    if (!(await claimForProcessing(context, comment.id, settings.mode))) return;
 
     // Author guards
     if (shouldIgnoreAuthor({ name: event.author?.name }, settings)) {
@@ -225,16 +219,18 @@ export async function onCommentCreate(
     const bodyText = comment.body ?? "";
     if (!bodyText) return;
 
-    const { cleanedLinks } = cleanTextLinks(
-      bodyText,
-      settings.trackingParams,
-      settings.sensitiveParams,
-      settings.allowlistDomains,
-      settings.denylistDomains
-    );
-    if (cleanedLinks.length === 0) return;
-
-    const links = applyMaxLinks(cleanedLinks, settings.maxLinksPerItem);
+    const collectLinks = (body: string) => {
+      const { cleanedLinks } = cleanTextLinks(
+        body,
+        settings.trackingParams,
+        settings.sensitiveParams,
+        settings.allowlistDomains,
+        settings.denylistDomains
+      );
+      return applyMaxLinks(cleanedLinks, settings.maxLinksPerItem);
+    };
+    const links = collectLinks(bodyText);
+    if (links.length === 0) return;
 
     // --- dry_run ---
     if (settings.mode === "dry_run") {
@@ -290,11 +286,17 @@ export async function onCommentCreate(
       return;
     }
 
-    // Comments are never removed — only reply
+    // CommentCreate is a snapshot. Don't echo a link or label that has since
+    // been removed, including by an author edit while the event was queued.
+    const parent = await context.reddit.getCommentById(comment.id);
+    if (!parent.body || !(await canReply(context, parent))) return;
+    const currentLinks = parent.body === bodyText ? links : collectLinks(parent.body);
+    if (currentLinks.length === 0) return;
+
     await submitModComment(
       context,
       comment.id,
-      links,
+      currentLinks,
       settings.includeFooter,
       settings.compactAbove,
       settings.customMessage,
@@ -302,7 +304,7 @@ export async function onCommentCreate(
     );
     console.log("clean-links: commented on comment", {
       commentId: comment.id,
-      count: links.length,
+      count: currentLinks.length,
     });
   } catch (err) {
     console.error("clean-links: error processing comment", {

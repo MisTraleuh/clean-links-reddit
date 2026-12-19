@@ -3,6 +3,7 @@
 import type { TriggerContext } from "@devvit/public-api";
 import { dedupeLinks, type CleanedLink } from "./url-cleaning.js";
 import { applyTemplate } from "./templating.js";
+import { trackReply } from "./retractions.js";
 
 /** Context used to expand placeholders in a custom footer message. */
 export interface CommentContext {
@@ -107,6 +108,8 @@ export async function submitModComment(
     id: thingId,
     text,
   });
+
+  await trackReply(context, comment);
 
   try {
     await comment.distinguish();
